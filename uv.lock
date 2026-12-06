@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -490,6 +490,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
+    { name = "resend" },
     { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
@@ -508,6 +509,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.5" },
     { name = "pydantic-settings", specifier = ">=2.16.0" },
     { name = "pyjwt", specifier = ">=2.15.1" },
+    { name = "resend", specifier = ">=2.56.3" },
     { name = "sqlalchemy", specifier = ">=2.1.4" },
     { name = "uvicorn", specifier = ">=0.53.0" },
 ]
@@ -1236,6 +1238,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
+]
+
+[[package]]
+name = "resend"
+version = "2.56.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/43/86/0378509f979ecf2b007e3a4325933c495ac8dbb87d48f5e8d080ff8c5be0/resend-2.56.3.tar.gz", hash = "sha256:e375adce858a5aefaa45403343dc6e162f678172acb0d3c05901e4a08b732333", size = 89222, upload-time = "2026-12-03T21:13:25.578Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/37/0f/deded9395dd65166cc3fc06d63c3fbe7459def6720913a691cbc6afaf276/resend-2.56.3-py3-none-any.whl", hash = "sha256:2f7d75c1c9b61a8daae9a82bfbcc9bf4551e95f61d92c4336e791f5b08d970db", size = 130069, upload-time = "2026-12-03T21:13:24.299Z" },
 ]
 
 [[package]]

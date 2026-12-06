@@ -2,7 +2,7 @@ from collections import defaultdict
 
 from datetime import timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -15,6 +15,7 @@ from app.models.game_night_game import GameNightGame
 from app.models.game_night_member import GameNightMember
 from app.models.user import User
 from app.models.user_game import UserGame
+from app.services.email import send_game_night_invitations_safely
 from app.schemas.game_night import (
     GameNightAvailableGamesResponse,
     GameNightCreate,
@@ -150,6 +151,7 @@ def list_game_nights(
 )
 def create_game_night(
     data: GameNightCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -256,6 +258,23 @@ def create_game_night(
 
     db.commit()
     db.refresh(game_night)
+
+    # Email the invitees after the response is sent. Pass plain values only: the
+    # database session is closed by then, so ORM objects can no longer be used.
+    if invitee_ids:
+        invitee_emails = [
+            email
+            for (email,) in db.query(User.email).filter(User.id.in_(invitee_ids)).all()
+        ]
+        background_tasks.add_task(
+            send_game_night_invitations_safely,
+            recipient_emails=invitee_emails,
+            host_name=current_user.name,
+            game_night_id=game_night.id,
+            game_night_name=game_night.name,
+            starts_at=game_night.starts_at,
+            location=game_night.location,
+        )
 
     return {"game_night": game_night}
 
@@ -376,6 +395,7 @@ def list_members(
 def invite_member(
     id: int,
     data: GameNightInvite,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -383,7 +403,9 @@ def invite_member(
 
     ensure_host(game_night, current_user)
 
-    if db.get(User, data.user_id) is None:
+    invitee = db.get(User, data.user_id)
+
+    if invitee is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
@@ -433,6 +455,16 @@ def invite_member(
     db.add(member)
     db.commit()
     db.refresh(member)
+
+    background_tasks.add_task(
+        send_game_night_invitations_safely,
+        recipient_emails=[invitee.email],
+        host_name=current_user.name,
+        game_night_id=game_night.id,
+        game_night_name=game_night.name,
+        starts_at=game_night.starts_at,
+        location=game_night.location,
+    )
 
     return {
         "member": {

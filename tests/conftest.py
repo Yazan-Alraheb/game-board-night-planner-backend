@@ -1,4 +1,5 @@
 import os
+from app.core.email_settings import EmailSettings
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -19,7 +20,7 @@ from app.core.friend_settings import FriendRequestSettings, get_friend_request_s
 DatabaseSettings.model_config["env_file"] = None
 AuthSettings.model_config["env_file"] = None
 FriendRequestSettings.model_config["env_file"] = None
-
+EmailSettings.model_config["env_file"] = None
 
 @pytest.fixture
 def jwt_secret():
@@ -40,3 +41,15 @@ def auth_environment(monkeypatch, jwt_secret):
     finally:
         get_auth_settings.cache_clear()
         get_friend_request_settings.cache_clear()
+
+@pytest.fixture(autouse=True)
+def sent_invitations(monkeypatch):
+    """Prevent tests from sending real emails."""
+    sent = []
+
+    monkeypatch.setattr(
+        "app.api.v1.game_nights.send_game_night_invitations_safely",
+        lambda **kwargs: sent.append(kwargs),
+    )
+
+    return sent
