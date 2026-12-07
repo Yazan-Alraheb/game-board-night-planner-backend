@@ -180,6 +180,9 @@ requests==2.34.2
     # via
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-http
+    #   resend
+resend==2.56.3
+    # via game-board-night-planner-backend
 rich==15.0.0
     # via
     #   rich-toolkit
@@ -214,6 +217,7 @@ typing-extensions==4.16.0
     #   pydantic-core
     #   pydantic-extra-types
     #   pydantic-settings
+    #   resend
     #   rich-toolkit
     #   sqlalchemy
     #   typing-inspection

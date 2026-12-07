@@ -6,7 +6,9 @@ from sqlalchemy import MetaData, create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.api.v1.game_nights as game_nights_router
 from app.core.database import Base, get_db
+from app.core.email_settings import EmailSettings
 from app.core.security import create_access_token
 from app.main import app
 from app.models.friend import Friend
@@ -16,6 +18,7 @@ from app.models.game_night_game import GameNightGame
 from app.models.game_night_member import GameNightMember
 from app.models.user import User
 from app.models.user_game import UserGame
+from app.services import email as email_service
 
 
 EXPECTED_ROUTES = {
@@ -223,3 +226,163 @@ def test_naive_start_time_is_rejected(game_nights):
     client, _ = game_nights
     body = {"name": "Night", "starts_at": "2030-05-01T18:00:00", "location": "Campus"}
     assert client.post("/api/game-nights", headers=auth(1), json=body).status_code == 422
+
+
+# --- Invitation emails -------------------------------------------------------
+# `sent_invitations` (tests/conftest.py) records every scheduled email instead of sending it.
+
+
+NEW_NIGHT = {"name": "Board Bash", "starts_at": "2030-06-01T18:00:00-07:00", "location": "Library"}
+
+
+def recipients(sent_invitations):
+    return sorted(email for call in sent_invitations for email in call["recipient_emails"])
+
+
+def test_inviting_a_friend_emails_only_that_friend(game_nights, sent_invitations):
+    client, _ = game_nights
+    response = client.post("/api/game-nights/1/members", headers=auth(1), json={"user_id": 4})
+
+    assert response.status_code == 201
+    assert sent_invitations == [{
+        "recipient_emails": ["secret4@example.com"],
+        "host_name": "Player 1",
+        "game_night_id": 1,
+        "game_night_name": "Night",
+        "starts_at": datetime(2030, 1, 1, 18, tzinfo=timezone.utc),
+        "location": "Home",
+    }]
+
+
+def test_creating_with_invitees_emails_each_invitee_once_and_not_the_host(
+    game_nights, sent_invitations
+):
+    client, _ = game_nights
+    response = client.post("/api/game-nights", headers=auth(1), json={
+        **NEW_NIGHT, "invitee_ids": [2, 4, 2, 4],
+    })
+
+    assert response.status_code == 201
+    night = response.json()["game_night"]
+    [call] = sent_invitations
+    assert sorted(call["recipient_emails"]) == ["secret2@example.com", "secret4@example.com"]
+    assert "secret1@example.com" not in call["recipient_emails"]
+    assert call["host_name"] == "Player 1"
+    assert call["game_night_id"] == night["id"]
+    assert call["game_night_name"] == "Board Bash"
+    assert call["location"] == "Library"
+    assert call["starts_at"] == datetime(2030, 6, 2, 1, tzinfo=timezone.utc)
+
+
+def test_creating_without_invitees_sends_no_email(game_nights, sent_invitations):
+    client, _ = game_nights
+    response = client.post("/api/game-nights", headers=auth(1), json=NEW_NIGHT)
+    assert response.status_code == 201
+    assert sent_invitations == []
+
+
+@pytest.mark.parametrize(
+    ("invitee_ids", "status_code"),
+    [
+        ([2, 5], 403),  # user 5 is not an accepted friend
+        ([2, 999], 404),  # user 999 does not exist
+        ([2, 1], 400),  # the host cannot invite themselves
+    ],
+)
+def test_failed_creation_sends_no_email_and_saves_nothing(
+    game_nights, sent_invitations, invitee_ids, status_code
+):
+    client, factory = game_nights
+    response = client.post("/api/game-nights", headers=auth(1), json={
+        **NEW_NIGHT, "invitee_ids": invitee_ids,
+    })
+
+    assert response.status_code == status_code
+    assert sent_invitations == []
+    with factory() as db:
+        assert db.query(GameNight).filter_by(name="Board Bash").count() == 0
+
+
+def test_repeated_invitation_sends_no_second_email(game_nights, sent_invitations):
+    client, _ = game_nights
+    first = client.post("/api/game-nights/1/members", headers=auth(1), json={"user_id": 4})
+    second = client.post("/api/game-nights/1/members", headers=auth(1), json={"user_id": 4})
+
+    assert (first.status_code, second.status_code) == (201, 409)
+    assert recipients(sent_invitations) == ["secret4@example.com"]
+
+
+def test_inviting_an_existing_member_sends_no_email(game_nights, sent_invitations):
+    client, _ = game_nights
+    response = client.post("/api/game-nights/1/members", headers=auth(1), json={"user_id": 2})
+    assert response.status_code == 409
+    assert sent_invitations == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "user_id", "status_code"),
+    [
+        (None, 4, 401),  # not logged in
+        ("member", 4, 403),  # user 2 is a member but not the host
+        ("host", 5, 403),  # user 5 is not an accepted friend
+        ("host", 999, 404),  # user 999 does not exist
+    ],
+)
+def test_rejected_invitation_sends_no_email(
+    game_nights, sent_invitations, headers, user_id, status_code
+):
+    client, _ = game_nights
+    request_headers = {"host": auth(1), "member": auth(2), None: {}}[headers]
+    response = client.post(
+        "/api/game-nights/1/members", headers=request_headers, json={"user_id": user_id}
+    )
+    assert response.status_code == status_code
+    assert sent_invitations == []
+
+
+@pytest.fixture
+def failing_email_provider(monkeypatch):
+    """Run the real email service against a Resend that always fails."""
+    settings = EmailSettings(
+        _env_file=None, resend_api_key="re_test_key", email_from="invites@example.com"
+    )
+    attempts = []
+
+    def failing_send(params, options=None):
+        attempts.append(params)
+        raise RuntimeError("Resend is down")
+
+    monkeypatch.setattr(
+        game_nights_router,
+        "send_game_night_invitations_safely",
+        email_service.send_game_night_invitations_safely,
+    )
+    monkeypatch.setattr(email_service, "get_email_settings", lambda: settings)
+    monkeypatch.setattr(email_service.resend.Batch, "send", failing_send)
+    return attempts
+
+
+def test_email_failure_keeps_the_invitation(game_nights, failing_email_provider):
+    client, factory = game_nights
+    response = client.post("/api/game-nights/1/members", headers=auth(1), json={"user_id": 4})
+
+    assert response.status_code == 201
+    assert len(failing_email_provider) == 1
+    with factory() as db:
+        assert db.get(GameNightMember, (1, 4)).status == "pending"
+
+
+def test_email_failure_keeps_the_created_game_night(game_nights, failing_email_provider):
+    client, factory = game_nights
+    response = client.post("/api/game-nights", headers=auth(1), json={
+        **NEW_NIGHT, "invitee_ids": [2, 4],
+    })
+
+    assert response.status_code == 201
+    assert len(failing_email_provider) == 1
+    night_id = response.json()["game_night"]["id"]
+    with factory() as db:
+        members = db.query(GameNightMember).filter_by(game_night_id=night_id).all()
+        assert sorted((m.user_id, m.status) for m in members) == [
+            (1, "accepted"), (2, "pending"), (4, "pending"),
+        ]
