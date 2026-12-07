@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime, timezone
 from html import escape
 
@@ -10,6 +11,9 @@ logger = logging.getLogger(__name__)
 
 # Resend accepts a limited number of emails per batch request (100 at the time of writing).
 BATCH_SIZE = 100
+
+# Resend's per-email error messages may quote the rejected address; never log it.
+EMAIL_ADDRESS_PATTERN = re.compile(r"[^\s<>\"'`@]+@[^\s<>\"'`]+")
 
 
 def format_start_time(starts_at: datetime) -> str:
@@ -27,7 +31,12 @@ def send_game_night_invitations(
     starts_at: datetime,
     location: str,
 ) -> None:
-    """Send one separate invitation email per recipient. Raises on any failure."""
+    """Send one separate invitation email per recipient.
+
+    Batches use permissive validation: a recipient Resend rejects is logged
+    (without the address) and skipped, and the other recipients still get
+    their email. Raises if the settings are missing or a whole request fails.
+    """
     if not recipient_emails:
         return
 
@@ -74,7 +83,18 @@ def send_game_night_invitations(
     ]
 
     for start in range(0, len(emails), BATCH_SIZE):
-        resend.Batch.send(emails[start : start + BATCH_SIZE])
+        response = resend.Batch.send(
+            emails[start : start + BATCH_SIZE],
+            {"batch_validation": "permissive"},
+        )
+        for error in (response or {}).get("errors") or []:
+            logger.warning(
+                "Invitation email %s of %s for game night %s was rejected: %s",
+                start + error.get("index", 0) + 1,
+                len(emails),
+                game_night_id,
+                EMAIL_ADDRESS_PATTERN.sub("[redacted]", str(error.get("message", ""))),
+            )
 
 
 def send_game_night_invitations_safely(**kwargs) -> None:

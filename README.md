@@ -53,6 +53,14 @@ uv run python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Copy the result into `JWT_SECRET_KEY` in `.env`. **Never commit `.env` to Git.**
 
+Invitation emails are optional. To turn them on, also set these values (see [Email Invitations](#email-invitations)):
+
+```dotenv
+RESEND_API_KEY=
+EMAIL_FROM=onboarding@resend.dev
+FRONTEND_URL=http://localhost:3000
+```
+
 ### 3. Start PostgreSQL
 
 ```bash
@@ -191,6 +199,40 @@ Example:
 GET /api/users?search=%40player123
 
 Public user profiles include usernames but do not expose email addresses or password hashes.
+
+## Email Invitations
+
+When a host invites friends to a game night, either while creating it or later through `POST /api/game-nights/{id}/members`, each invited friend gets an email. It contains the game night's name, start time (in UTC), location and a link to `FRONTEND_URL/game-nights/{id}`. Emails are sent through [Resend](https://resend.com).
+
+| Variable | Required | Description |
+|---|---|---|
+| `RESEND_API_KEY` | For email | Resend API key. If empty, emails are skipped and a warning is logged. |
+| `EMAIL_FROM` | For email | Sender address, for example `GameNight <invites@your-domain.com>`. |
+| `FRONTEND_URL` | No | Frontend address used for the email link. Defaults to `http://localhost:3000`; it must match where the frontend actually runs. |
+
+### Testing invitation emails locally
+
+1. Create a free account at [resend.com](https://resend.com).
+2. Under **API Keys**, create a key with **Sending access** only.
+3. Add the key and sender to your `.env`, then restart the server (`--reload` does not pick up `.env` changes):
+
+   ```dotenv
+   RESEND_API_KEY=<your Resend API key>
+   EMAIL_FROM=onboarding@resend.dev
+   FRONTEND_URL=http://localhost:3000
+   ```
+
+4. Make the two users accepted friends. Hosts can only invite accepted friends; otherwise the invite returns 403 and no email is sent.
+5. Invite the friend to a game night and check the **Emails** page in the Resend dashboard.
+
+Which recipients work depends on the sender:
+
+- **`onboarding@resend.dev`** (Resend's shared test sender) only delivers to the email address that owns your Resend account.
+- **`delivered@resend.dev`** is Resend's simulated recipient. Give a test user this address (or `delivered+anything@resend.dev`) to test delivery without a real inbox.
+- To email **anyone else**, verify your own domain under **Domains** in Resend and set `EMAIL_FROM` to an address on that domain.
+- Placeholder addresses such as `@example.com` or `@email.com` are rejected by Resend. Only that recipient is skipped; the others still get their email, and the rejection is logged without the address.
+
+Email delivery is best-effort. Emails are sent in the background after the invitation is saved, so a failed or missing email never cancels the in-app invitation. Failures are only logged in the server output, and an email can be lost if the server stops before it is sent.
 
 ## Testing
 

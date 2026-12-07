@@ -19,7 +19,12 @@ class EmailSettings(BaseSettings):
 
     @property
     def is_configured(self) -> bool:
-        return self.resend_api_key is not None and bool(self.email_from)
+        # A blank line such as "RESEND_API_KEY=" in .env must count as not configured.
+        has_api_key = (
+            self.resend_api_key is not None
+            and bool(self.resend_api_key.get_secret_value().strip())
+        )
+        return has_api_key and bool(self.email_from and self.email_from.strip())
 
 
 @lru_cache(maxsize=1)
